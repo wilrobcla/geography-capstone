@@ -126,6 +126,7 @@ function WorldMap({
   interactive,
   awaitingAcknowledgment,
   onCountryClick,
+  onInspectCountry,
   userProgressMap = {},
 }) {
   const getCountryStyle = (feature) => {
@@ -246,8 +247,6 @@ function WorldMap({
               },
             })
 
-            // Keep the existing quiz click behavior.
-            // Global Quiz allows clicking locations anywhere.
             if (
               interactive &&
               !awaitingAcknowledgment &&
@@ -258,6 +257,19 @@ function WorldMap({
               layer.on({
                 click: () => {
                   onCountryClick(countryName, quizLocation)
+                },
+              })
+            } else if (!interactive && typeof onInspectCountry === 'function') {
+              layer.on({
+                click: () => {
+                  const code = getQuizRegionCode(feature)
+                  const masteryRecord = code ? userProgressMap[code] || null : null
+                  const interval = masteryRecord ? Number(masteryRecord.interval) || 0 : 0
+                  onInspectCountry({
+                    name: countryName,
+                    interval,
+                    isQuizLocation: quizLocation,
+                  })
                 },
               })
             }
@@ -293,6 +305,8 @@ function App() {
 
   const [countryMistakes, setCountryMistakes] = useState({})
   const [pendingSave, setPendingSave] = useState(Promise.resolve())
+
+  const [clickedCountryInfo, setClickedCountryInfo] = useState(null)
 
   const fetchUserProgress = () => {
     return loadUserProgress(1)
@@ -451,6 +465,7 @@ function App() {
     setScore(0)
     setQuizStarted(false)
     setCountryMistakes({})
+    setClickedCountryInfo(null)
     setCurrentPage('quiz')
   }
 
@@ -467,6 +482,7 @@ function App() {
     setFeedback('')
     setQuizStarted(false)
     setCountryMistakes({})
+    setClickedCountryInfo(null)
   }
 
   // Starts a fresh quiz.
@@ -594,7 +610,7 @@ function App() {
       } else {
         // Still have attempts left (1, 2, or 3)
         setIncorrectCountry(countryName)
-        setFeedback(`That's ${countryName}(Attempt ${mistakesSoFar}/4). Try again!`)
+        setFeedback(`That's ${countryName} (Attempt ${mistakesSoFar}/4). Try again!`)
 
         setCountryMistakes((prev) => ({
           ...prev,
@@ -722,8 +738,33 @@ function App() {
                   selectedContinent=""
                   interactive={false}
                   awaitingAcknowledgment={false}
+                  onInspectCountry={setClickedCountryInfo}
                   userProgressMap={userProgressMap}
                 />
+              )}
+            </div>
+
+            <div
+              style={{
+                textAlign: 'center',
+                minHeight: '24px',
+                marginTop: '10px',
+                fontSize: '0.9rem',
+              }}
+            >
+              {clickedCountryInfo ? (
+                <span>
+                  <strong>{clickedCountryInfo.name}</strong> —{' '}
+                  {!clickedCountryInfo.isQuizLocation
+                    ? 'Map-only location'
+                    : clickedCountryInfo.interval > 0
+                    ? `Interval: ${clickedCountryInfo.interval} ${
+                        clickedCountryInfo.interval === 1 ? 'day' : 'days'
+                      }`
+                    : 'Unstudied'}
+                </span>
+              ) : (
+                <span>Click a country to see its interval</span>
               )}
             </div>
 
@@ -736,9 +777,9 @@ function App() {
                 fontSize: '0.95rem',
               }}
             >
-              <div>Studied:<strong>{masterySummary.studiedCount}</strong> </div>
-              <div>Due for Review:<strong>{masterySummary.dueCount}</strong> </div>
-              <div>Avg Interval:<strong>{masterySummary.avgInterval}days</strong></div>
+              <div>Studied: <strong>{masterySummary.studiedCount}</strong></div>
+              <div>Due for Review: <strong>{masterySummary.dueCount}</strong></div>
+              <div>Avg Interval: <strong>{masterySummary.avgInterval} days</strong></div>
             </div>
 
             <div
