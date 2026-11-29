@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { MapContainer, GeoJSON } from 'react-leaflet'
 import 'leaflet/dist/leaflet.css'
 import './App.css'
@@ -14,19 +14,17 @@ const continents = [
 ]
 
 const getHeatmapColor = (interval) => {
-  if (!interval || interval <= 0) {
-    return '#cbd5e1'
-  } else if (interval > 14) {
-    return '#22c55e'
-  } else if (interval > 7) {
-    return '#84cc16'
-  } else if (interval > 3) {
-    return '#eab308'
-  } else if (interval > 1) {
-    return '#f97316'
-  } else {
-    return '#f46021'
-  }
+  if (!interval || interval <= 0) return '#cbd5e1'
+  if (interval <= 0.5) return '#940e0e'
+  if (interval <= 1) return '#f96a04'
+  if (interval <= 2) return '#f5802c'
+  if (interval <= 4) return '#f59e0b'
+  if (interval <= 6) return '#eab308'
+  if (interval <= 10) return '#bef264'
+  if (interval <= 16) return '#84cc16'
+  if (interval <= 25) return '#22c55e'
+  if (interval <= 40) return '#10b981'
+  return '#0d9488'
 }
 
 // Determines which continent a location belongs to.
@@ -49,14 +47,37 @@ function getFeatureContinent(feature) {
   return feature.properties.CONTINENT
 }
 
+const REGION_CODE_FALLBACKS = {
+  France: 'FRA',
+  Norway: 'NOR',
+  Kosovo: 'XKX',
+}
+
+function getQuizRegionCode(feature) {
+  if (!feature || !feature.properties) return ''
+  const adminName = String(feature.properties.ADMIN ?? '').trim()
+  if (REGION_CODE_FALLBACKS[adminName]) {
+    return REGION_CODE_FALLBACKS[adminName]
+  }
+
+  const a3 = String(feature.properties.ISO_A3 ?? '').trim().toUpperCase()
+  if (a3 && a3 !== '-99') return a3
+
+  const a2 = String(feature.properties.ISO_A2 ?? '').trim().toUpperCase()
+  if (a2 && a2 !== '-99') return a2
+
+  return ''
+}
+
 // Determines whether a location is part of the quiz.
 function isQuizLocation(feature) {
+  if (!feature || !feature.properties) return false
   if (feature.properties.IS_QUIZ_LOCATION === false) return false
 
-  const codeA2 = String(feature.properties.ISO_A2 ?? '').trim().toUpperCase()
-  const codeA3 = String(feature.properties.ISO_A3 ?? '').trim().toUpperCase()
+  const adminName = String(feature.properties.ADMIN ?? '').trim()
+  if (!adminName) return false
 
-  if (!codeA2 || codeA2 === '-99' || codeA3 === '-99') {
+  if (mapOnlyLocations.includes(adminName)) {
     return false
   }
 
@@ -115,17 +136,8 @@ function WorldMap({
     const countryName = feature.properties.ADMIN
     const featureContinent = getFeatureContinent(feature)
 
-    const regionCode = (feature.properties.ISO_A2 || '').toUpperCase()
-    const regionCode3 = (feature.properties.ISO_A3 || '').toUpperCase()
-    const adminName = feature.properties.ADMIN
-
-    // Check progress map against ISO_A2, ISO_A3, OR full Admin name case-insensitively
-    const masteryRecord =
-      userProgressMap[regionCode3] ||
-      userProgressMap[regionCode] ||
-      userProgressMap[adminName] ||
-      userProgressMap[adminName?.toUpperCase()] ||
-      null
+    const code = getQuizRegionCode(feature)
+    const masteryRecord = code ? userProgressMap[code] || null : null
 
     const interval = masteryRecord ? masteryRecord.interval : 0
 
@@ -209,7 +221,9 @@ function WorldMap({
     >
       {countries && (
         <GeoJSON
-          key={`${selectedContinent}-${currentCountry}-${correctCountries.length}-${incorrectCountry}-${skippedCountry}-${Object.keys(userProgressMap).length}`}
+          key={`${selectedContinent}-${currentCountry}-${correctCountries.length}-${incorrectCountry}-${skippedCountry}-${Object.values(userProgressMap)
+            .map((r) => `${r.region_code ?? ''}:${r.interval ?? 0}`)
+            .join('|')}`}
           data={countries}
           style={getCountryStyle}
           onEachFeature={(feature, layer) => {
@@ -278,9 +292,10 @@ function App() {
   const [quizStarted, setQuizStarted] = useState(false)
 
   const [countryMistakes, setCountryMistakes] = useState({})
+  const [pendingSave, setPendingSave] = useState(Promise.resolve())
 
   const fetchUserProgress = () => {
-    loadUserProgress(1)
+    return loadUserProgress(1)
       .then((res) => {
         const rawData = res?.data || res
         const records =
@@ -289,9 +304,8 @@ function App() {
 
         const map = {}
         records.forEach((item) => {
-          if (item.region_code) {
-            map[String(item.region_code).toUpperCase()] = item
-          }
+          const code = String(item.region_code ?? '').trim().toUpperCase()
+          if (code) map[code] = item
         })
 
         setUserProgressMap(map)
@@ -441,8 +455,9 @@ function App() {
   }
 
   // Returns the player to the homepage.
-  const returnHome = () => {
-    fetchUserProgress()
+  const returnHome = async () => {
+    await pendingSave
+    await fetchUserProgress()
     setCurrentPage('home')
     setCurrentCountry(null)
     setRemainingCountries([])
@@ -512,15 +527,18 @@ function App() {
         (f) => f.properties.ADMIN === countryName
       )
       if (countryFeature) {
-        const regionCode = String(countryFeature.properties.ISO_A2 ?? '').trim().toUpperCase()
-        if (regionCode && regionCode !== '-99') {
+        const regionCode = getQuizRegionCode(countryFeature)
+        if (regionCode) {
           const mistakes = countryMistakes[countryName] || 0
           let quality = 5
           if (mistakes === 1) quality = 4
           else if (mistakes === 2) quality = 3
           else if (mistakes >= 3) quality = 2
 
-          saveQuizAttempt(1, regionCode, quality)
+          const savePromise = Promise.resolve(saveQuizAttempt(1, regionCode, quality)).catch(
+            (err) => console.error('Error saving attempt:', err)
+          )
+          setPendingSave(savePromise)
         }
       }
 
@@ -543,13 +561,12 @@ function App() {
       const nextCountry = getRandomCountry(updatedRemainingCountries)
       setCurrentCountry(nextCountry.properties.ADMIN)
       setFeedback('')
-
     } else {
       const mistakesSoFar = (countryMistakes[currentCountry] || 0) + 1
 
       if (mistakesSoFar >= 4) {
         // 4 attempts exhausted — trigger acknowledgment state (same as skip)
-        setSkippedCountry(currentCountry) // Turns the country orange on the map
+        setSkippedCountry(currentCountry)
         setIncorrectCountry(null)
         setAwaitingAcknowledgment(true)
         setFeedback(`Out of attempts! This is ${currentCountry}. Take a moment to study its location.`)
@@ -559,9 +576,12 @@ function App() {
           (f) => f.properties.ADMIN === currentCountry
         )
         if (countryFeature) {
-          const regionCode = String(countryFeature.properties.ISO_A2 ?? '').trim().toUpperCase()
-          if (regionCode && regionCode !== '-99') {
-            saveQuizAttempt(1, regionCode, 1) // Quality 1 penalty
+          const regionCode = getQuizRegionCode(countryFeature)
+          if (regionCode) {
+            const savePromise = Promise.resolve(saveQuizAttempt(1, regionCode, 1)).catch(
+              (err) => console.error('Error saving attempt:', err)
+            )
+            setPendingSave(savePromise)
           }
         }
 
@@ -571,11 +591,10 @@ function App() {
           delete copy[currentCountry]
           return copy
         })
-
       } else {
         // Still have attempts left (1, 2, or 3)
         setIncorrectCountry(countryName)
-        setFeedback(`Not quite (Attempt ${mistakesSoFar}/4). Try again!`)
+        setFeedback(`That's ${countryName}(Attempt ${mistakesSoFar}/4). Try again!`)
 
         setCountryMistakes((prev) => ({
           ...prev,
@@ -610,9 +629,12 @@ function App() {
       (f) => f.properties.ADMIN === currentCountry
     )
     if (countryFeature) {
-      const regionCode = String(countryFeature.properties.ISO_A2 ?? '').trim().toUpperCase()
-      if (regionCode && regionCode !== '-99') {
-        saveQuizAttempt(1, regionCode, 1) // Quality 1 penalty for skipping
+      const regionCode = getQuizRegionCode(countryFeature)
+      if (regionCode) {
+        const savePromise = Promise.resolve(saveQuizAttempt(1, regionCode, 1)).catch(
+          (err) => console.error('Error saving attempt:', err)
+        )
+        setPendingSave(savePromise)
       }
     }
 
@@ -650,6 +672,28 @@ function App() {
     setFeedback('')
   }
 
+  const masterySummary = useMemo(() => {
+    const records = Object.values(userProgressMap).filter(Boolean)
+    const studied = records.filter((r) => Number(r.interval) > 0)
+    const now = Date.now()
+
+    const dueCount = studied.filter((r) => {
+      if (!r.next_review) return false
+      const dueTime = new Date(r.next_review).getTime()
+      return !Number.isNaN(dueTime) && dueTime <= now
+    }).length
+
+    const avgInterval =
+      studied.length > 0
+        ? (
+            studied.reduce((sum, r) => sum + Number(r.interval), 0) /
+            studied.length
+          ).toFixed(1)
+        : '0.0'
+
+    return { studiedCount: studied.length, dueCount, avgInterval }
+  }, [userProgressMap])
+
   return (
     <div className="app">
       <header>
@@ -672,7 +716,7 @@ function App() {
                 <WorldMap
                   countries={countries}
                   currentCountry={null}
-                  correctCountries={learnedCountries}
+                  correctCountries={[]}
                   incorrectCountry={null}
                   skippedCountry={null}
                   selectedContinent=""
@@ -681,6 +725,59 @@ function App() {
                   userProgressMap={userProgressMap}
                 />
               )}
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'center',
+                gap: '24px',
+                margin: '16px 0 8px',
+                fontSize: '0.95rem',
+              }}
+            >
+              <div>Studied:<strong>{masterySummary.studiedCount}</strong> </div>
+              <div>Due for Review:<strong>{masterySummary.dueCount}</strong> </div>
+              <div>Avg Interval:<strong>{masterySummary.avgInterval}days</strong></div>
+            </div>
+
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                justifyContent: 'center',
+                gap: '12px',
+                margin: '12px 0 20px',
+                fontSize: '0.85rem',
+              }}
+            >
+              {[
+                { label: 'Unstudied', color: '#cbd5e1' },
+                { label: '0 days', color: '#940e0e' },
+                { label: '1 day', color: '#f96a04' },
+                { label: '4 days', color: '#f59e0b' },
+                { label: '6 days', color: '#eab308' },
+                { label: '16 days', color: '#84cc16' },
+                { label: '25 days', color: '#22c55e' },
+                { label: '40+ days', color: '#0d9488' },
+              ].map((item) => (
+                <div
+                  key={item.label}
+                  style={{ display: 'flex', alignItems: 'center', gap: '6px' }}
+                >
+                  <span
+                    style={{
+                      width: '14px',
+                      height: '14px',
+                      borderRadius: '3px',
+                      backgroundColor: item.color,
+                      border: '1px solid rgba(0,0,0,0.2)',
+                      display: 'inline-block',
+                    }}
+                  />
+                  <span>{item.label}</span>
+                </div>
+              ))}
             </div>
 
             <div className="continent-selection">
