@@ -15,16 +15,21 @@ const continents = [
 
 const getHeatmapColor = (interval) => {
   if (!interval || interval <= 0) return '#cbd5e1'
-  if (interval <= 0.5) return '#940e0e'
-  if (interval <= 1) return '#f96a04'
-  if (interval <= 2) return '#f5802c'
-  if (interval <= 4) return '#f59e0b'
-  if (interval <= 6) return '#eab308'
-  if (interval <= 10) return '#bef264'
-  if (interval <= 16) return '#84cc16'
-  if (interval <= 25) return '#22c55e'
-  if (interval <= 40) return '#10b981'
-  return '#0d9488'
+  if (interval <= 1) return '#dc4c3e'
+  if (interval <= 2) return '#e66d37'
+  if (interval <= 4) return '#ee9235'
+  if (interval <= 6) return '#e7b43b'
+  if (interval <= 10) return '#c5c946'
+  if (interval <= 16) return '#94c454'
+  if (interval <= 25) return '#5cb868'
+  if (interval <= 40) return '#34a382'
+  return '#1e848d'
+}
+
+function formatDuration(totalSeconds) {
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return `${String(minutes).padStart(2, '0')}:${String(seconds).padStart(2, '0')}`
 }
 
 // Determines which continent a location belongs to.
@@ -67,6 +72,20 @@ function getQuizRegionCode(feature) {
   if (a2 && a2 !== '-99') return a2
 
   return ''
+}
+
+// Checks whether a studied country feature is currently due for review.
+function isCountryFeatureDue(feature, userProgressMap, now = Date.now()) {
+  const code = getQuizRegionCode(feature)
+  if (!code) return false
+
+  const record = userProgressMap[code]
+  if (!record || Number(record.interval) <= 0 || !record.next_review) {
+    return false
+  }
+
+  const dueTime = new Date(record.next_review).getTime()
+  return !Number.isNaN(dueTime) && dueTime <= now
 }
 
 // Determines whether a location is part of the quiz.
@@ -129,6 +148,9 @@ function WorldMap({
   onInspectCountry,
   userProgressMap = {},
 }) {
+  const isUnfilteredQuizMode =
+    selectedContinent === 'Global' || selectedContinent === 'Due'
+
   const getCountryStyle = (feature) => {
     if (!feature || !feature.properties) {
       return { color: '#333', weight: 1, fillColor: '#9ca3af', fillOpacity: 0.8 }
@@ -142,10 +164,10 @@ function WorldMap({
 
     const interval = masteryRecord ? masteryRecord.interval : 0
 
-    // Global Quiz keeps every continent normally colored.
+    // Global and Due quizzes keep every continent normally colored.
     if (
       interactive &&
-      selectedContinent !== 'Global' &&
+      !isUnfilteredQuizMode &&
       featureContinent !== selectedContinent
     ) {
       return {
@@ -189,10 +211,10 @@ function WorldMap({
     // 4. PostgreSQL SM-2 heatmap for previously studied regions
     if (!interactive && interval && interval > 0) {
       return {
-        color: '#166534',
-        weight: 1,
+        color: '#334155',
+        weight: 0.8,
         fillColor: getHeatmapColor(interval),
-        fillOpacity: 0.85,
+        fillOpacity: 0.78,
       }
     }
 
@@ -223,7 +245,7 @@ function WorldMap({
       {countries && (
         <GeoJSON
           key={`${selectedContinent}-${currentCountry}-${correctCountries.length}-${incorrectCountry}-${skippedCountry}-${Object.values(userProgressMap)
-            .map((r) => `${r.region_code ?? ''}:${r.interval ?? 0}`)
+            .map((r) => `${r.region_code ?? ''}:${r.interval ?? 0}:${r.next_review ?? ''}`)
             .join('|')}`}
           data={countries}
           style={getCountryStyle}
@@ -250,8 +272,7 @@ function WorldMap({
             if (
               interactive &&
               !awaitingAcknowledgment &&
-              (selectedContinent === 'Global' ||
-                featureContinent === selectedContinent) &&
+              (isUnfilteredQuizMode || featureContinent === selectedContinent) &&
               (!quizLocation || !correctCountries.includes(countryName))
             ) {
               layer.on({
@@ -300,6 +321,10 @@ function App() {
   const [awaitingAcknowledgment, setAwaitingAcknowledgment] = useState(false)
 
   const [score, setScore] = useState(0)
+  const [maxScore, setMaxScore] = useState(0)
+  const [elapsedSeconds, setElapsedSeconds] = useState(0)
+  const [quizFinished, setQuizFinished] = useState(false)
+
   const [feedback, setFeedback] = useState('')
   const [quizStarted, setQuizStarted] = useState(false)
 
@@ -327,10 +352,30 @@ function App() {
       .catch((err) => console.error('Error loading progress:', err))
   }
 
+  const recordQuizAttempt = (regionCode, quality) => {
+    const savePromise = Promise.resolve(saveQuizAttempt(1, regionCode, quality))
+      .then(() => fetchUserProgress())
+      .catch((err) => console.error('Error saving attempt:', err))
+
+    setPendingSave(savePromise)
+    return savePromise
+  }
+
   // Fetch user progress from backend safely on load
   useEffect(() => {
     fetchUserProgress()
   }, [])
+
+  // Run quiz timer while a quiz is active
+  useEffect(() => {
+    if (currentPage !== 'quiz' || !quizStarted || quizFinished) return
+
+    const timerId = setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1)
+    }, 1000)
+
+    return () => clearInterval(timerId)
+  }, [currentPage, quizStarted, quizFinished])
 
   // Separates French territories and combines Guadeloupe's islands.
   const splitFrance = (data) => {
@@ -452,8 +497,22 @@ function App() {
       })
   }, [])
 
-  // Opens the selected continent's quiz screen.
+  // Helper to count quiz questions for the selected mode before starting
+  const getQuizPoolForMode = (mode) => {
+    if (!countries) return []
+    const now = Date.now()
+    return countries.features.filter((feature) => {
+      if (!isQuizLocation(feature)) return false
+      if (mode === 'Due') {
+        return isCountryFeatureDue(feature, userProgressMap, now)
+      }
+      return mode === 'Global' || getFeatureContinent(feature) === mode
+    })
+  }
+
+  // Opens the selected continent or quiz mode screen.
   const openQuiz = (continent) => {
+    const initialPool = getQuizPoolForMode(continent)
     setSelectedContinent(continent)
     setCurrentCountry(null)
     setRemainingCountries([])
@@ -463,6 +522,9 @@ function App() {
     setAwaitingAcknowledgment(false)
     setFeedback('')
     setScore(0)
+    setMaxScore(initialPool.length)
+    setElapsedSeconds(0)
+    setQuizFinished(false)
     setQuizStarted(false)
     setCountryMistakes({})
     setClickedCountryInfo(null)
@@ -480,6 +542,10 @@ function App() {
     setSkippedCountry(null)
     setAwaitingAcknowledgment(false)
     setFeedback('')
+    setScore(0)
+    setMaxScore(0)
+    setElapsedSeconds(0)
+    setQuizFinished(false)
     setQuizStarted(false)
     setCountryMistakes({})
     setClickedCountryInfo(null)
@@ -489,15 +555,14 @@ function App() {
   const startQuiz = () => {
     if (!countries) return
 
-    const continentCountries = countries.features.filter(
-      (feature) =>
-        (selectedContinent === 'Global' ||
-          getFeatureContinent(feature) === selectedContinent) &&
-        isQuizLocation(feature)
-    )
+    const continentCountries = getQuizPoolForMode(selectedContinent)
 
     if (continentCountries.length === 0) {
-      setFeedback(`No locations were found for ${selectedContinent}.`)
+      setFeedback(
+        selectedContinent === 'Due'
+          ? 'No countries are due for review right now.'
+          : `No locations were found for ${selectedContinent}.`
+      )
       return
     }
 
@@ -507,6 +572,9 @@ function App() {
     setSkippedCountry(null)
     setAwaitingAcknowledgment(false)
     setScore(0)
+    setMaxScore(continentCountries.length)
+    setElapsedSeconds(0)
+    setQuizFinished(false)
     setFeedback('')
     setQuizStarted(true)
     setCountryMistakes({})
@@ -551,10 +619,7 @@ function App() {
           else if (mistakes === 2) quality = 3
           else if (mistakes >= 3) quality = 2
 
-          const savePromise = Promise.resolve(saveQuizAttempt(1, regionCode, quality)).catch(
-            (err) => console.error('Error saving attempt:', err)
-          )
-          setPendingSave(savePromise)
+          recordQuizAttempt(regionCode, quality)
         }
       }
 
@@ -568,7 +633,8 @@ function App() {
       // Check whether every country has been identified.
       if (updatedRemainingCountries.length === 0) {
         setCurrentCountry(null)
-        setFeedback('Quiz complete! You identified every location.')
+        setQuizFinished(true)
+        setFeedback('Quiz complete! You finished every location.')
         setCountryMistakes({})
         return
       }
@@ -594,10 +660,7 @@ function App() {
         if (countryFeature) {
           const regionCode = getQuizRegionCode(countryFeature)
           if (regionCode) {
-            const savePromise = Promise.resolve(saveQuizAttempt(1, regionCode, 1)).catch(
-              (err) => console.error('Error saving attempt:', err)
-            )
-            setPendingSave(savePromise)
+            recordQuizAttempt(regionCode, 1)
           }
         }
 
@@ -647,10 +710,7 @@ function App() {
     if (countryFeature) {
       const regionCode = getQuizRegionCode(countryFeature)
       if (regionCode) {
-        const savePromise = Promise.resolve(saveQuizAttempt(1, regionCode, 1)).catch(
-          (err) => console.error('Error saving attempt:', err)
-        )
-        setPendingSave(savePromise)
+        recordQuizAttempt(regionCode, 1)
       }
     }
 
@@ -675,7 +735,8 @@ function App() {
       setCurrentCountry(null)
       setSkippedCountry(null)
       setAwaitingAcknowledgment(false)
-      setFeedback('Quiz complete! You identified every location.')
+      setQuizFinished(true)
+      setFeedback('Quiz complete! You finished every location.')
       return
     }
 
@@ -709,6 +770,9 @@ function App() {
 
     return { studiedCount: studied.length, dueCount, avgInterval }
   }, [userProgressMap])
+
+  const scorePercentage =
+    maxScore > 0 ? Math.round((score / maxScore) * 100) : 0
 
   return (
     <div className="app">
@@ -794,13 +858,14 @@ function App() {
             >
               {[
                 { label: 'Unstudied', color: '#cbd5e1' },
-                { label: '0 days', color: '#940e0e' },
-                { label: '1 day', color: '#f96a04' },
-                { label: '4 days', color: '#f59e0b' },
-                { label: '6 days', color: '#eab308' },
-                { label: '16 days', color: '#84cc16' },
-                { label: '25 days', color: '#22c55e' },
-                { label: '40+ days', color: '#0d9488' },
+                { label: 'Due (<= 1d)', color: '#dc4c3e' },
+                { label: '2d', color: '#e66d37' },
+                { label: '4d', color: '#ee9235' },
+                { label: '6d', color: '#e7b43b' },
+                { label: '10d', color: '#c5c946' },
+                { label: '16d', color: '#94c454' },
+                { label: '25d', color: '#5cb868' },
+                { label: '40d+', color: '#1e848d' },
               ].map((item) => (
                 <div
                   key={item.label}
@@ -837,21 +902,46 @@ function App() {
                 <button onClick={() => openQuiz('Global')}>
                   Global Quiz
                 </button>
+
+                <button
+                  onClick={() => openQuiz('Due')}
+                  disabled={masterySummary.dueCount === 0}
+                >
+                  Due Countries ({masterySummary.dueCount})
+                </button>
               </div>
             </div>
           </>
         ) : (
           <>
             <div className="game-info">
-              <h2>{selectedContinent} Quiz</h2>
+              <h2>
+                {selectedContinent === 'Due'
+                  ? 'Due Countries Quiz'
+                  : `${selectedContinent} Quiz`}
+              </h2>
               <p>
-                {selectedContinent === 'Global'
+                {selectedContinent === 'Due'
+                  ? 'Practice only the countries currently due for review.'
+                  : selectedContinent === 'Global'
                   ? 'Identify locations around the world.'
                   : `Identify the locations in ${selectedContinent}.`}
               </p>
 
-              <div className="score">
-                Score: {score}
+              <div
+                className="score"
+                style={{
+                  display: 'flex',
+                  justifyContent: 'center',
+                  gap: '24px',
+                }}
+              >
+                <span>
+                  Score: {score} / {maxScore}
+                </span>
+                <span>
+                  Time: {formatDuration(elapsedSeconds)}
+                </span>
               </div>
             </div>
 
@@ -889,10 +979,37 @@ function App() {
                 </p>
               )}
 
+              {quizFinished && (
+                <div
+                  className="quiz-summary"
+                  style={{
+                    margin: '12px auto',
+                    padding: '12px 20px',
+                    borderRadius: '8px',
+                    backgroundColor: '#f1f5f9',
+                    maxWidth: '340px',
+                    fontSize: '1rem',
+                  }}
+                >
+                  <p style={{ margin: '4px 0' }}>
+                    Final Score: <strong>{score} / {maxScore}</strong> ({scorePercentage}%)
+                  </p>
+                  <p style={{ margin: '4px 0' }}>
+                    Total Time: <strong>{formatDuration(elapsedSeconds)}</strong>
+                  </p>
+                </div>
+              )}
+
               <div className="quiz-buttons">
                 {!quizStarted && (
                   <button onClick={startQuiz}>
                     Start Quiz
+                  </button>
+                )}
+
+                {quizFinished && (
+                  <button onClick={startQuiz}>
+                    Play Again
                   </button>
                 )}
 
