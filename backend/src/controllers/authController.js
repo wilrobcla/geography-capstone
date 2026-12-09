@@ -6,6 +6,8 @@ const {
     findUserByUsername,
     findUserById,
     createUser,
+    createGuest,
+    upgradeGuest,
     getAllUsers
 } = require("../models/userStore");
 
@@ -15,8 +17,60 @@ function publicUser(user) {
         id: user.id,
         username: user.username,
         email: user.email,
-        createdAt: user.createdAt
+        isGuest: user.isGuest,
+        createdAt: user.createdAt,
+        isGuest: user.isGuest
     };
+}
+
+async function startGuest(req, res, next) {
+    try {
+        // Reuse an existing valid session
+        if (req.session.userId) {
+            const existingUser = await findUserById(
+                req.session.userId
+            );
+
+            if (existingUser) {
+                return res.json({
+                    user: publicUser(existingUser)
+                });
+            }
+        }
+
+        // Create a new temporary account
+        const user = await createGuest();
+
+        await establishSession(req, user);
+
+        return res.status(201).json({
+            message: "Guest session created.",
+            user: publicUser(user)
+        });
+
+    } catch (error) {
+        next(error);
+    }
+}
+
+function establishSession(req, user) {
+    return new Promise((resolve, reject) => {
+        req.session.regenerate((error) => {
+            if (error) {
+                return reject(error);
+            }
+
+            req.session.userId = user.id;
+
+            req.session.save((error) => {
+                if (error) {
+                    return reject(error);
+                }
+
+                resolve();
+            });
+        });
+    });
 }
 
 // REGISTRATION
@@ -24,8 +78,12 @@ async function register(req, res, next) {
     try {
         const { username, email, password } = req.body;
 
-        // Validate input
-        if (!username || !email || !password) {
+        // Validate input types
+        if (
+            typeof username !== "string" ||
+            typeof email !== "string" ||
+            typeof password !== "string"
+        ) {
             return res.status(400).json({
                 error: "All fields are required."
             });
@@ -34,7 +92,10 @@ async function register(req, res, next) {
         const cleanUsername = username.trim();
         const cleanEmail = email.trim().toLowerCase();
 
-        if (cleanUsername.length < 3 || cleanUsername.length > 20) {
+        if (
+            cleanUsername.length < 3 ||
+            cleanUsername.length > 20
+        ) {
             return res.status(400).json({
                 error: "Username must be between 3 and 20 characters."
             });
@@ -46,22 +107,34 @@ async function register(req, res, next) {
             });
         }
 
-        if (typeof password !== "string" ||
+        if (
             password.length < 8 ||
-            Buffer.byteLength(password, "utf8") > 72) {
+            Buffer.byteLength(password, "utf8") > 72
+        ) {
             return res.status(400).json({
                 error: "Password must be at least 8 characters and no more than 72 UTF-8 bytes."
             });
         }
 
-        // Check whether account already exists
-        if (findUserByEmail(cleanEmail)) {
+        // Check current session
+        const currentUser = req.session.userId
+            ? await findUserById(req.session.userId)
+            : null;
+
+        if (currentUser && !currentUser.isGuest) {
+            return res.status(409).json({
+                error: "You are already logged into an account."
+            });
+        }
+
+        // Check for duplicate accounts
+        if (await findUserByEmail(cleanEmail)) {
             return res.status(409).json({
                 error: "Email is already registered."
             });
         }
 
-        if (findUserByUsername(cleanUsername.toLowerCase())) {
+        if (await findUserByUsername(cleanUsername)) {
             return res.status(409).json({
                 error: "Username is already taken."
             });
@@ -70,38 +143,48 @@ async function register(req, res, next) {
         // Hash password
         const passwordHash = await bcrypt.hash(password, 12);
 
-        // Create user
-        const user = {
-            id: crypto.randomUUID(),
+        const accountData = {
             username: cleanUsername,
             email: cleanEmail,
-            passwordHash,
-            createdAt: new Date().toISOString()
+            passwordHash
         };
 
-        createUser(user);
+        let user;
 
-        // Establish login session
-        req.session.regenerate(err => {
-            if (err) {
-                return next(err);
+        // Upgrade guest account if one exists
+        if (currentUser && currentUser.isGuest) {
+            user = await upgradeGuest(
+                currentUser.id,
+                accountData
+            );
+
+            if (!user) {
+                return res.status(409).json({
+                    error: "Guest account could not be upgraded."
+                });
             }
 
-            req.session.userId = user.id;
+        } else {
+            // Otherwise create a new registered account
+            user = await createUser(accountData);
+        }
 
-            req.session.save(err => {
-                if (err) {
-                    return next(err);
-                }
+        // Establish registered session
+        await establishSession(req, user);
 
-                return res.status(201).json({
-                    message: "Account created successfully.",
-                    user: publicUser(user)
-                });
-            });
+        return res.status(201).json({
+            message: "Account created successfully.",
+            user: publicUser(user)
         });
 
     } catch (error) {
+        // Handle database uniqueness violations
+        if (error.code === "23505") {
+            return res.status(409).json({
+                error: "Username or email is already registered."
+            });
+        }
+
         next(error);
     }
 }
@@ -111,25 +194,31 @@ async function login(req, res, next) {
     try {
         const { email, password } = req.body;
 
-        if (typeof email !== "string" ||
+        if (
+            typeof email !== "string" ||
             typeof password !== "string" ||
             !email.trim() ||
-            !password) {
+            !password
+        ) {
             return res.status(400).json({
                 error: "Email and password are required."
             });
         }
 
-        // Find account
-        const user = findUserByEmail(email.trim().toLowerCase());
+        const user = await findUserByEmail(
+            email.trim().toLowerCase()
+        );
 
-        if (!user) {
+        if (
+            !user ||
+            user.isGuest ||
+            !user.passwordHash
+        ) {
             return res.status(401).json({
                 error: "Invalid email or password."
             });
         }
 
-        // Verify password
         const passwordMatches = await bcrypt.compare(
             password,
             user.passwordHash
@@ -141,24 +230,11 @@ async function login(req, res, next) {
             });
         }
 
-        // Create new session
-        req.session.regenerate(err => {
-            if (err) {
-                return next(err);
-            }
+        await establishSession(req, user);
 
-            req.session.userId = user.id;
-
-            req.session.save(err => {
-                if (err) {
-                    return next(err);
-                }
-
-                return res.json({
-                    message: "Login successful.",
-                    user: publicUser(user)
-                });
-            });
+        return res.json({
+            message: "Login successful.",
+            user: publicUser(user)
         });
 
     } catch (error) {
@@ -167,18 +243,25 @@ async function login(req, res, next) {
 }
 
 // CHECK CURRENT USER
-function getCurrentUser(req, res) {
-    const user = findUserById(req.session.userId);
+async function getCurrentUser(req, res, next) {
+    try {
+        const user = req.session.userId
+            ? await findUserById(req.session.userId)
+            : null;
 
-    if (!user) {
-        return res.status(401).json({
-            error: "Not authenticated."
+        if (!user) {
+            return res.status(401).json({
+                error: "No active session."
+            });
+        }
+
+        return res.json({
+            user: publicUser(user)
         });
-    }
 
-    return res.json({
-        user: publicUser(user)
-    });
+    } catch (error) {
+        next(error);
+    }
 }
 
 // LOGOUT
@@ -196,20 +279,28 @@ function logout(req, res, next) {
     });
 }
 
-function getAccounts(req, res) {
-    const users = getAllUsers();
+// DEVELOPMENT ACCOUNT LISTING
+async function getAccounts(req, res, next) {
+    try {
+        if (process.env.NODE_ENV !== "development") {
+            return res.status(404).json({
+                error: "Not found."
+            });
+        }
 
-    const accounts = users.map(user => ({
-        id: user.id,
-        username: user.username,
-        email: user.email,
-        createdAt: user.createdAt
-    }));
+        const users = await getAllUsers();
 
-    res.json({ accounts });
+        return res.json({
+            accounts: users.map(publicUser)
+        });
+
+    } catch (error) {
+        next(error);
+    }
 }
 
 module.exports = {
+    startGuest,
     register,
     login,
     getCurrentUser,

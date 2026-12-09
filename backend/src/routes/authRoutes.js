@@ -6,7 +6,8 @@ const {
     login,
     getCurrentUser,
     logout,
-    getAccounts
+    getAccounts,
+    startGuest
 } = require("../controllers/authController");
 
 const router = express.Router();
@@ -35,5 +36,7 @@ router.get("/me", getCurrentUser);
 router.post("/logout", logout);
 
 router.get("/accounts", getAccounts);
+
+router.post("/guest", startGuest);
 
 module.exports = router;
