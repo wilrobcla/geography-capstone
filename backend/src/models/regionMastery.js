@@ -1,14 +1,5 @@
 const path = require('path');
-const { Pool } = require('pg');
-
-const pool = new Pool({
-  connectionString:
-    process.env.DATABASE_URL ||
-    'postgresql://postgres:postgres@localhost:5432/geofill_db',
-  ssl: process.env.DATABASE_URL
-    ? { rejectUnauthorized: false }
-    : false,
-});
+const pool = require("../config/database.js");
 
 class RegionMastery {
   // Fetch existing mastery stats for a specific user and region

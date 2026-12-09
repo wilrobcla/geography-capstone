@@ -3,6 +3,10 @@ import { MapContainer, GeoJSON } from 'react-leaflet'
 import 'leaflet/dist/leaflet.css'
 import './App.css'
 import { loadUserProgress, saveQuizAttempt } from './api'
+import ProfileMenu from './ProfileMenu.jsx';
+import { Link } from "react-router-dom";
+import { useAuth } from "./auth/AuthContext";
+import { submitAttempt } from "./api/progress";
 
 const continents = [
   'North America',
@@ -281,6 +285,8 @@ function WorldMap({
 }
 
 function App() {
+  const { user, loading, hasSession } = useAuth();
+
   const [countries, setCountries] = useState(null)
   const [currentPage, setCurrentPage] = useState('home')
   const [selectedContinent, setSelectedContinent] = useState('')
@@ -308,29 +314,51 @@ function App() {
 
   const [clickedCountryInfo, setClickedCountryInfo] = useState(null)
 
-  const fetchUserProgress = () => {
-    return loadUserProgress(1)
-      .then((res) => {
-        const rawData = res?.data || res
+const fetchUserProgress = async () => {
+    if (loading || !hasSession) {
+        return;
+    }
+
+    try {
+        const res = await loadUserProgress();
+
+        if (!res) {
+            return;
+        }
+
+        const rawData = res?.data || res;
+
         const records =
-          rawData?.masteryRecords ||
-          (Array.isArray(rawData) ? rawData : Object.values(rawData || {}))
+            rawData?.masteryRecords ||
+            (Array.isArray(rawData)
+                ? rawData
+                : Object.values(rawData || {}));
 
-        const map = {}
+        const map = {};
+
         records.forEach((item) => {
-          const code = String(item.region_code ?? '').trim().toUpperCase()
-          if (code) map[code] = item
-        })
+            const code = String(item.region_code ?? "")
+                .trim()
+                .toUpperCase();
 
-        setUserProgressMap(map)
-      })
-      .catch((err) => console.error('Error loading progress:', err))
-  }
+            if (code) map[code] = item;
+        });
+
+        setUserProgressMap(map);
+
+    } catch (err) {
+        console.error("Error loading progress:", err);
+    }
+};
 
   // Fetch user progress from backend safely on load
-  useEffect(() => {
-    fetchUserProgress()
-  }, [])
+useEffect(() => {
+    setUserProgressMap({});
+
+    if (!loading && hasSession) {
+        fetchUserProgress();
+    }
+}, [loading, hasSession, user?.id]);
 
   // Separates French territories and combines Guadeloupe's islands.
   const splitFrance = (data) => {
@@ -713,8 +741,14 @@ function App() {
   return (
     <div className="app">
       <header>
-        <h1>GeoFill</h1>
-        <p>Fill the Map. Learn the World.</p>
+        <div className="header-title">
+          <h1>
+            <Link to="/" className="title-link">GeoFill</Link>
+          </h1>
+          <p>Fill the Map. Learn the World.</p>
+        </div>
+        
+        <ProfileMenu />
       </header>
 
       <main>

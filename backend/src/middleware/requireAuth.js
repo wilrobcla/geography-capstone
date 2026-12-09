@@ -1,23 +1,19 @@
-const { findUserById } = require("../models/userStore");
+const requireSession = require("./requireSession");
 
 function requireAuth(req, res, next) {
-    if (!req.session || !req.session.userId) {
-        return res.status(401).json({
-            error: "Authentication required."
-        });
-    }
+    requireSession(req, res, (error) => {
+        if (error) {
+            return next(error);
+        }
 
-    const user = findUserById(req.session.userId);
+        if (req.user.isGuest) {
+            return res.status(403).json({
+                error: "Registered account required."
+            });
+        }
 
-    if (!user) {
-        return res.status(401).json({
-            error: "Invalid session."
-        });
-    }
-
-    req.user = user;
-
-    next();
+        next();
+    });
 }
 
 module.exports = requireAuth;

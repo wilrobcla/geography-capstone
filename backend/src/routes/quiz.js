@@ -1,6 +1,8 @@
+const requireSession = require("../middleware/requireSession");
 const express = require('express');
 const router = express.Router();
 const countries = require('i18n-iso-countries');
+const requireAuth = require("../middleware/requireAuth");
 const { pool, RegionMastery } = require('../models/regionMastery');
 const { calculateSM2 } = require('../utils/sm2');
 
@@ -30,8 +32,9 @@ async function resolveRegionId(pool, regionId) {
 }
 
 // POST /api/quiz/attempt
-router.post('/attempt', async (req, res) => {
-  const { userId = 1, regionId, isCorrect, responseTimeMs, quality: explicitQuality } = req.body;
+router.post('/attempt', requireSession, async (req, res) => {
+  const userId = req.user.id;
+  const { regionId, isCorrect, responseTimeMs, quality: explicitQuality } = req.body;
 
   console.log('Received quiz attempt:', { userId, regionId, isCorrect, responseTimeMs, explicitQuality });
 
