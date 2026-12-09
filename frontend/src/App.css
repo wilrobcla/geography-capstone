@@ -176,20 +176,26 @@ button:hover {
 }
 
 .profile-button {
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  overflow: hidden;
-  background: none;
-  border: none;
-  cursor: pointer;
-  background: transparent;
+    width: 44px;
+    height: 44px;
+    padding: 0;
+    border: none;
+    border-radius: 50%;
+    background: transparent;
+    cursor: pointer;
+    overflow: hidden;
 }
 
 .profile-button img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: 50%;
+    display: block;
+}
+
+.profile-button:hover {
+    opacity: 0.8;
 }
 
 .dropdown-menu {
@@ -216,6 +222,124 @@ button:hover {
 p1 {
   color: black
 }
+
+.profile-avatar {
+    width: 120px;
+    height: 120px;
+    flex-shrink: 0;
+    object-fit: cover;
+    border-radius: 50%;
+    border: 4px solid var(--profile-primary);
+    background: var(--profile-background);
+}
+
+.profile-stats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    text-align: center;
+}
+
+.profile-stat {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 16px 8px;
+}
+
+
+.trophy-section h2 {
+    margin-bottom: 24px;
+}
+
+.trophy-grid {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 24px;
+}
+
+.trophy-item {
+    position: relative;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    padding: 12px;
+    cursor: help;
+}
+
+.trophy-item img {
+    width: 80px;
+    height: 80px;
+    max-width: 100%;
+    object-fit: contain;
+    transition: transform 0.2s ease;
+}
+
+.trophy-item.locked img {
+    filter: grayscale(100%);
+    opacity: 0.35;
+}
+
+.trophy-item:hover img,
+.trophy-item:focus img {
+    transform: scale(1.15);
+}
+
+/* Trophy tooltip */
+
+.trophy-tooltip {
+    position: absolute;
+    bottom: calc(100% + 8px);
+    left: 50%;
+    transform: translateX(-50%);
+
+    width: 180px;
+    padding: 12px;
+    border-radius: 8px;
+
+    background: #222;
+    color: white;
+    text-align: center;
+
+    visibility: hidden;
+    opacity: 0;
+    pointer-events: none;
+
+    transition: opacity 0.15s ease;
+    z-index: 100;
+}
+
+.trophy-tooltip::after {
+    content: "";
+    position: absolute;
+    top: 100%;
+    left: 50%;
+    transform: translateX(-50%);
+
+    border: 6px solid transparent;
+    border-top-color: #222;
+}
+
+.trophy-tooltip strong {
+    font-size: 0.95rem;
+}
+
+.trophy-tooltip p {
+    font-size: 0.85rem;
+    margin: 6px 0;
+}
+
+.trophy-tooltip small {
+    color: #ccc;
+}
+
+.trophy-item:hover .trophy-tooltip,
+.trophy-item:focus .trophy-tooltip {
+    visibility: visible;
+    opacity: 1;
+}
+
+
 
 @media (max-width: 600px) {
   .continent-buttons {

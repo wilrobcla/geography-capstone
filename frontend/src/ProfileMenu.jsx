@@ -20,12 +20,20 @@ function ProfileMenu() {
 
     return (
         <div className="profile-menu">
-            {/* Toggle button */}
             <button
                 className="profile-button"
                 onClick={() => setIsOpen(!isOpen)}
+                aria-label="Account menu"
+                aria-expanded={isOpen}
             >
-                <img src="/avatar.png" alt="Account menu" />
+                <img
+                    src={user?.avatarUrl || "/images/avatar.png"}
+                    alt="Profile avatar"
+                    onError={(e) => {
+                        e.currentTarget.onerror = null;
+                        e.currentTarget.src = "/images/avatar.png";
+                    }}
+                />
             </button>
 
             {/* Dropdown menu */}
